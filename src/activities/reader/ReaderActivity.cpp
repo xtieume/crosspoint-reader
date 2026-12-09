@@ -236,6 +236,9 @@ bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const boo
 }
 
 void ReaderActivity::loop() {
+#ifdef ANTMAN_ES3C35P
+  if (gpio.handleReaderBrightnessGesture()) return;
+#endif
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;

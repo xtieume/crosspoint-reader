@@ -58,6 +58,10 @@ class HalGPIO {
 #endif
 
  public:
+#ifdef ANTMAN_ES3C35P
+  void consumeWakeInput();
+  bool handleReaderBrightnessGesture();
+#endif
   enum class DeviceType : uint8_t { X4, X3 };
 
  private:

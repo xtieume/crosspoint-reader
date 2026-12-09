@@ -79,6 +79,13 @@ class HalDisplay {
 
   // Power management
   void deepSleep();
+#ifdef ANTMAN_ES3C35P
+  void screenOff();
+  void screenOn();
+  uint8_t getBacklightBrightness() const;
+  void setBacklightBrightness(int percent);
+  void saveBacklightBrightness() const;
+#endif
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 

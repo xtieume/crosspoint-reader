@@ -6,6 +6,17 @@
 #include <SPI.h>
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
+#ifdef ANTMAN_ES3C35P
+#include <HalDisplay.h>
+#include <HalPowerManager.h>
+#include <Wire.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
+
+#include "Es3c35pBootButton.h"
+#include "Es3c35pBrightnessGesture.h"
+#include "Es3c35pTouch.h"
+#endif
 
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
@@ -15,6 +26,57 @@
 HalGPIO gpio;
 
 namespace {
+#ifdef ANTMAN_ES3C35P
+Es3c35pTouch esTouch;
+Es3c35pBootButton bootButton;
+Es3c35pBrightnessGesture brightnessGesture;
+
+bool readEsTouchRegister(uint16_t reg, uint8_t* data, size_t size) {
+  Wire.beginTransmission(0x55);
+  Wire.write(static_cast<uint8_t>(reg >> 8));
+  Wire.write(static_cast<uint8_t>(reg));
+  if (Wire.endTransmission(false) != 0 || Wire.requestFrom(static_cast<uint8_t>(0x55), size) != size) return false;
+  for (size_t i = 0; i < size; ++i) data[i] = Wire.read();
+  return true;
+}
+
+void updateEsTouch() {
+  static bool initialized = false, ready = false;
+  static uint8_t maxPoints = 1;
+  static uint32_t lastPoll = 0;
+  if (!initialized) {
+    initialized = true;
+    // First update is after LCD initialization, matching the working TDDI reset order.
+    pinMode(48, OUTPUT);
+    digitalWrite(48, LOW);
+    delay(10);
+    digitalWrite(48, HIGH);
+    delay(80);
+    ready = Wire.begin(38, 39, 400000);
+    Wire.setTimeOut(50);
+    if (!ready) LOG_ERR("TOUCH", "I2C initialization failed");
+    uint8_t count = 0;
+    if (ready && readEsTouchRegister(0x0009, &count, 1) && count >= 1 && count <= 5) maxPoints = count;
+  }
+
+  const uint32_t now = millis();
+  bool pressed = esTouch.isPressed();
+  auto point = esTouch.position();
+  if (ready && now - lastPoll >= 8) {
+    lastPoll = now;
+    uint8_t info = 0, packet[7 * 5] = {};
+    if (readEsTouchRegister(0x0010, &info, 1)) {
+      if (!(info & 0x08))
+        pressed = false;
+      else if (readEsTouchRegister(0x0014, packet, 7 * maxPoints)) {
+        pressed = Es3c35pTouch::parse(packet, 7 * maxPoints, point);
+      }
+    }
+    // Failed reads retain the contact instead of inventing a release/tap.
+  }
+  esTouch.update(pressed, point, now);
+}
+#endif
 constexpr char HW_NAMESPACE[] = "cphw";
 constexpr char NVS_KEY_DEV_OVERRIDE[] = "dev_ovr";  // 0=auto, 1=x4, 2=x3
 constexpr char NVS_KEY_DEV_CACHED[] = "dev_det";    // 0=unknown, 1=x4, 2=x3
@@ -108,10 +170,38 @@ void HalGPIO::begin() {
 #else
   _deviceType = DeviceType::X4;
 #endif
+#ifdef ANTMAN_ES3C35P
+  /* LCDWIKI ES3C35P: SDMMC 4-bit (CLK=5, CMD=4, D0=6, D1=7, D2=2, D3=3), Touch 0x55 (SDA=38, SCL=39, RST=48), BOOT=0 */
+  BoardConfig::ACTIVE.sd.powerEnable = BoardConfig::PIN_UNASSIGNED;
+  BoardConfig::ACTIVE.sdmmc = {5, 4, 6, 7, 2, 3, 4};
+  BoardConfig::ACTIVE.touch = BoardConfig::NO_TOUCH;
+  /* Keep input.power UNASSIGNED so CrossPoint's power-button sleep handler never hijacks BOOT (GPIO0) */
+  BoardConfig::ACTIVE.input = {BoardConfig::PIN_UNASSIGNED, BoardConfig::PIN_UNASSIGNED,
+                               BoardConfig::PIN_UNASSIGNED, BoardConfig::PIN_UNASSIGNED,
+                               BoardConfig::PIN_UNASSIGNED, BoardConfig::PIN_UNASSIGNED,
+                               BoardConfig::PIN_UNASSIGNED, false};
+  BoardConfig::ACTIVE.batteryAdc = 8;
+  BoardConfig::ACTIVE.batteryChargeStatus = BoardConfig::PIN_UNASSIGNED;
+  // X4 Pro's RTC/gauge share a reversed I2C bus and do not exist on this board.
+  BoardConfig::ACTIVE.batteryGauge = BoardConfig::NO_GAUGE;
+  BoardConfig::ACTIVE.sensors = BoardConfig::NO_SENSORS;
+  BoardConfig::ACTIVE.frontlight = {BoardConfig::PIN_UNASSIGNED, 0, 0, false, BoardConfig::PIN_UNASSIGNED};
+  pinMode(0, INPUT_PULLUP);
+#endif
   if (BoardConfig::ACTIVE.usbDetect >= 0 && !BoardConfig::ACTIVE.usbDetectActiveHigh) {
     pinMode(BoardConfig::ACTIVE.usbDetect, INPUT_PULLUP);
   }
   inputMgr.begin();
+#ifdef ANTMAN_ES3C35P
+  // Publish touch capability after SDK init; this HAL owns the ST77922 controller.
+  BoardConfig::ACTIVE.touch.controller = BoardConfig::TouchController::St77922;
+  BoardConfig::ACTIVE.touch.sda = 38;
+  BoardConfig::ACTIVE.touch.scl = 39;
+  BoardConfig::ACTIVE.touch.irq = 47;
+  BoardConfig::ACTIVE.touch.reset = 48;
+  BoardConfig::ACTIVE.touch.i2cAddress = 0x55;
+  pinMode(0, INPUT_PULLUP);
+#endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.
@@ -123,8 +213,36 @@ void HalGPIO::begin() {
 #endif
 }
 
+extern "C" void antman_reboot_to_mochi(void) {
+#ifdef ANTMAN_ES3C35P
+  const esp_partition_t* ota0 =
+      esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+  if (ota0) {
+    const esp_err_t err = esp_ota_set_boot_partition(ota0);
+    LOG_INF("BOOT", "Switch to Mochi ota_0: %s", esp_err_to_name(err));
+    if (err == ESP_OK) {
+      delay(50);
+      esp_restart();
+    }
+  }
+#endif
+}
+
 void HalGPIO::update() {
   inputMgr.update();
+#ifdef ANTMAN_ES3C35P
+  switch (bootButton.update(digitalRead(0) == LOW, millis())) {
+    case Es3c35pBootButton::Action::Sleep:
+      powerManager.requestScreenOff();
+      break;
+    case Es3c35pBootButton::Action::Mochi:
+      antman_reboot_to_mochi();
+      break;
+    case Es3c35pBootButton::Action::None:
+      break;
+  }
+  updateEsTouch();
+#endif
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   tapPressEdge = false;
   if (tapPhase == 2) {
@@ -143,6 +261,26 @@ void HalGPIO::update() {
 
 bool HalGPIO::wasUsbStateChanged() const { return usbStateChanged; }
 
+#ifdef ANTMAN_ES3C35P
+void HalGPIO::consumeWakeInput() {
+  bootButton.consumeUntilRelease();
+  brightnessGesture = Es3c35pBrightnessGesture{};
+  esTouch.suppress();
+}
+
+bool HalGPIO::handleReaderBrightnessGesture() {
+  const auto point = esTouch.position();
+  const auto result = brightnessGesture.update(esTouch.isPressed(), point.x, point.y, display.getBacklightBrightness());
+  // Suppress before the release reaches global Home/Back gestures, while raw tracking continues.
+  if (brightnessGesture.ownsContact() || result.save) esTouch.suppress();
+  display.setBacklightBrightness(result.percent);
+  if (result.save) {
+    display.saveBacklightBrightness();
+  }
+  return result.consumed;
+}
+#endif
+
 bool HalGPIO::isPressed(uint8_t buttonIndex) const { return inputMgr.isPressed(buttonIndex); }
 
 void HalGPIO::prepareForDeepSleep() {
@@ -158,6 +296,9 @@ bool HalGPIO::wasReleased(uint8_t buttonIndex) const { return inputMgr.wasReleas
 bool HalGPIO::wasAnyReleased() const { return inputMgr.wasAnyReleased(); }
 
 bool HalGPIO::rawInputActive() {
+#ifdef ANTMAN_ES3C35P
+  if (digitalRead(0) == LOW) return true;
+#endif
   if (inputMgr.isPowerButtonPhysicallyPressed()) return true;
 #if FREEINK_DEVICE_LILYGO
   if (BoardConfig::ACTIVE.board == BoardConfig::Board::LilyGoT5S3 && BoardT5S3::readButton()) return true;
@@ -178,7 +319,13 @@ unsigned long HalGPIO::getHeldTime() const { return inputMgr.getHeldTime(); }
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPowerButtonHeldTime(); }
 
-bool HalGPIO::hasTouch() const { return inputMgr.hasTouch(); }
+bool HalGPIO::hasTouch() const {
+#ifdef ANTMAN_ES3C35P
+  return true;
+#else
+  return inputMgr.hasTouch();
+#endif
+}
 
 bool HalGPIO::hasHomeKey() const { return BoardConfig::hasHomeKey(); }
 
@@ -200,7 +347,11 @@ bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
     return true;
   }
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.tap(nx, ny);
+#else
   return inputMgr.wasTouchTap(nx, ny);
+#endif
 }
 
 bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
@@ -211,14 +362,22 @@ bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
     return true;
   }
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.pressedAt(nx, ny);
+#else
   return inputMgr.wasTouchPressedAt(nx, ny);
+#endif
 }
 
 bool HalGPIO::wasTouchReleased() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPhase != 0) return tapPhase == 2;
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.released();
+#else
   return inputMgr.wasTouchReleased();
+#endif
 }
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
@@ -230,7 +389,11 @@ bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) c
     return true;
   }
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.candidate(nx, ny, heldMs, millis());
+#else
   return inputMgr.isTouchTapCandidate(nx, ny, heldMs);
+#endif
 }
 
 bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
@@ -241,29 +404,57 @@ bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
     return true;
   }
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.held(nx, ny);
+#else
   return inputMgr.isTouchHeldAt(nx, ny);
+#endif
 }
 
-bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const { return inputMgr.wasTouchLongPress(nx, ny); }
+bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const {
+#ifdef ANTMAN_ES3C35P
+  return esTouch.longPress(nx, ny);
+#else
+  return inputMgr.wasTouchLongPress(nx, ny);
+#endif
+}
 
-void HalGPIO::suppressTouchContact() { inputMgr.suppressTouchContact(); }
+void HalGPIO::suppressTouchContact() {
+#ifdef ANTMAN_ES3C35P
+  esTouch.suppress();
+#else
+  inputMgr.suppressTouchContact();
+#endif
+}
 
 unsigned long HalGPIO::lastTouchHeldMs() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPhase == 2) return tapHoldMs;
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.duration();
+#else
   return inputMgr.lastTouchHeldMs();
+#endif
 }
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
+#ifdef ANTMAN_ES3C35P
+  return esTouch.swipe(nxStart, nyStart, nxEnd, nyEnd);
+#else
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
+#endif
 }
 
 bool HalGPIO::wasTouchActivity() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
   if (tapPhase != 0) return true;
 #endif
+#ifdef ANTMAN_ES3C35P
+  return esTouch.activity();
+#else
   return inputMgr.wasTouchActivity();
+#endif
 }
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {

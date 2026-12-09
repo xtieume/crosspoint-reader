@@ -39,6 +39,10 @@ enum class SettingAction {
   ControlsSide,
   ControlsTouch,
   About,
+#ifdef ANTMAN_ES3C35P
+  ScreenOff,
+  ReturnMochi,
+#endif
 };
 
 struct SettingInfo {

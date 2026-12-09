@@ -30,7 +30,13 @@ class EpubReaderMenuActivity final : public UiListActivity {
     GO_HOME,
     SYNC,
     DELETE_CACHE,
-    DICTIONARY
+    DICTIONARY,
+#ifdef ANTMAN_ES3C35P
+    SLEEP,
+    MOCHI,
+    BRIGHTNESS_DOWN,
+    BRIGHTNESS_UP,
+#endif
   };
 
   struct MenuItem {
@@ -39,6 +45,10 @@ class EpubReaderMenuActivity final : public UiListActivity {
   };
 
   static void toggleBluetooth();
+#ifdef ANTMAN_ES3C35P
+  static bool handleDeviceAction(MenuAction action);
+  char brightnessValue[8]{};
+#endif
   static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings);
 
   explicit EpubReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& title,
@@ -57,7 +67,11 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // fixed-capacity array avoids any heap allocation for the row list. Labels
   // are set once in the constructor (buildMenuRowItems()); buildScreen()
   // only refreshes rows whose values reflect live state.
+#ifdef ANTMAN_ES3C35P
+  static constexpr size_t MAX_MENU_ITEMS = 23;
+#else
   static constexpr size_t MAX_MENU_ITEMS = 19;
+#endif
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};
   void buildMenuRowItems();
 

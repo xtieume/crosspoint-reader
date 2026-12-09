@@ -777,6 +777,9 @@ void EpubReaderActivity::openClippings() {
 }
 
 void EpubReaderActivity::loop() {
+#ifdef ANTMAN_ES3C35P
+  if (overlay == Overlay::None && gpio.handleReaderBrightnessGesture()) return;
+#endif
   if (loadFailurePopup.isActive()) {
     loadFailurePopup.handleInput(mappedInput, [this] { requestUpdate(); });
     return;
@@ -3330,6 +3333,11 @@ std::string EpubReaderActivity::moreRowValue(int row) const {
   static_assert(std::size(kOrient) == CrossPointSettings::ORIENTATION_COUNT, "orientation labels");
   if (row < 0 || row >= static_cast<int>(moreItems.size())) return "";
   switch (moreItems[row].action) {
+#ifdef ANTMAN_ES3C35P
+    case MA::BRIGHTNESS_DOWN:
+    case MA::BRIGHTNESS_UP:
+      return std::to_string(display.getBacklightBrightness()) + "%";
+#endif
     case MA::ROTATE_SCREEN:
       return I18N.get(kOrient[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
     case MA::AUTO_PAGE_TURN:
@@ -3349,6 +3357,14 @@ void EpubReaderActivity::activateMoreRow(int row) {
     settleOverlayRefresh();
   }
   const auto action = moreItems[row].action;
+#ifdef ANTMAN_ES3C35P
+  if (EpubReaderMenuActivity::handleDeviceAction(action)) {
+    RenderLock lock;
+    renderOverlay();
+    pushOverlayRefresh();
+    return;
+  }
+#endif
   // In-place toggles keep the panel open and re-render the page beneath it.
   switch (action) {
     case MA::ROTATE_SCREEN: {

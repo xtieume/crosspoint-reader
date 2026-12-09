@@ -1,6 +1,9 @@
 #include <HalDisplay.h>
 #include <HalGPIO.h>
 
+#ifdef ANTMAN_ES3C35P
+#include "HalDisplay_es3c35p.inl"
+#else
 // Global HalDisplay instance
 HalDisplay display;
 
@@ -138,3 +141,4 @@ uint16_t HalDisplay::getDisplayHeight() const { return einkDisplay.getDisplayHei
 uint16_t HalDisplay::getDisplayWidthBytes() const { return einkDisplay.getDisplayWidthBytes(); }
 
 uint32_t HalDisplay::getBufferSize() const { return einkDisplay.getBufferSize(); }
+#endif  // ANTMAN_ES3C35P

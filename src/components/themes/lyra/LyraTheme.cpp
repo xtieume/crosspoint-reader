@@ -222,7 +222,7 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
     RecentBook book = recentBooks[0];
     if (!coverRendered) {
       std::string coverPath = book.coverBmpPath;
-      bool hasCover = true;
+      bool hasCover = false;
       int tileX = rect.x + LyraMetrics::values.contentSidePadding;
       if (coverPath.empty()) {
         hasCover = false;
@@ -237,9 +237,9 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
             coverWidth = bitmap.getWidth();
             // Narrow covers come out taller than the slot; fill 1:1 and crop
             // vertically instead of rescaling the dither.
-            drawCoverThumbFill(renderer, bitmap,
-                               Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                                    LyraMetrics::values.homeCoverHeight});
+            hasCover = drawCoverThumbFill(renderer, bitmap,
+                                          Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
+                                               LyraMetrics::values.homeCoverHeight});
           } else {
             hasCover = false;
           }
@@ -252,8 +252,10 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
                         LyraMetrics::values.homeCoverHeight, true);
 
       if (!hasCover) {
-        drawCoverPlaceholder(renderer, Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
-                                            LyraMetrics::values.homeCoverHeight});
+        drawCoverPlaceholder(renderer,
+                             Rect{tileX + hPaddingInSelection, tileY + hPaddingInSelection, coverWidth,
+                                  LyraMetrics::values.homeCoverHeight},
+                             book.title.c_str());
       }
 
       coverBufferStored = storeCoverBuffer();

@@ -28,8 +28,16 @@
 #include "fontIds.h"
 #include "util/BookProgress.h"
 
+#ifdef ANTMAN_ES3C35P
+extern "C" void antman_reboot_to_mochi(void);
+#endif
+
 int HomeActivity::getMenuItemCount() const {
+#ifdef ANTMAN_ES3C35P
+  int count = 5;  // File Browser, Library, File transfer, Settings, Mochi Pocket
+#else
   int count = 4;  // File Browser, Library, File transfer, Settings
+#endif
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -357,6 +365,9 @@ void HomeActivity::loop() {
         onSettingsOpen();
         break;
       default:
+#ifdef ANTMAN_ES3C35P
+        antman_reboot_to_mochi();
+#endif
         break;
     }
   };
@@ -569,6 +580,10 @@ void HomeActivity::render(RenderLock&&) {
   std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
                                         tr(STR_SETTINGS_TITLE)};
   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
+#ifdef ANTMAN_ES3C35P
+  menuItems.push_back("Mochi Pocket");
+  menuIcons.push_back(Transfer);
+#endif
 
   if (slotItem() != HomeMenuItem::NONE) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));

@@ -1,4 +1,8 @@
 #include "SettingsActivity.h"
+#ifdef ANTMAN_ES3C35P
+#include <HalPowerManager.h>
+extern "C" void antman_reboot_to_mochi(void);
+#endif
 
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
@@ -102,7 +106,11 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
 }
 
 // Device-only action rows added per section, beyond the shared list.
+#ifdef ANTMAN_ES3C35P
+constexpr size_t EXTRA_ROWS_PER_SECTION = 8;
+#else
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
+#endif
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
@@ -132,6 +140,10 @@ void SettingsActivity::rebuildSettings() {
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+#ifdef ANTMAN_ES3C35P
+  addAction(SettingsSection::General, StrId::STR_SCREEN_OFF_BOOT, SettingAction::ScreenOff);
+  addAction(SettingsSection::General, StrId::STR_RETURN_MOCHI, SettingAction::ReturnMochi);
+#endif
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
@@ -383,6 +395,14 @@ void SettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#ifdef ANTMAN_ES3C35P
+      case SettingAction::ScreenOff:
+        powerManager.requestScreenOff();
+        return;
+      case SettingAction::ReturnMochi:
+        antman_reboot_to_mochi();
+        return;
+#endif
       case SettingAction::HomeButton: {
         // Activities must outlive this call and are owned by the activity stack.
         auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
@@ -425,12 +445,17 @@ void SettingsActivity::toggleSelectedSetting() {
           // release the driver's heap. The scan alone brings it up, so tear
           // down whether or not the user joined a network.
           if (WiFi.getMode() == WIFI_MODE_NULL) return;
+#ifdef ANTMAN_ES3C35P
+          // This board has enough RAM to release the radio without a defragmentation reboot.
+          if (!WiFi.mode(WIFI_OFF)) LOG_ERR("SETTINGS", "Failed to shut down WiFi");
+#else
           WiFi.disconnect(false);
           delay(30);
           // Unlike the onExit() teardowns, this runs from the loop task with
           // no lock held; the restart popup paints straight to the panel.
           RenderLock lock;
           silentRestartToSettings();
+#endif
         });
         break;
       }

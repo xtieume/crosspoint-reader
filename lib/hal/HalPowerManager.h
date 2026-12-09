@@ -34,6 +34,21 @@ class HalPowerManager {
   static constexpr unsigned long BATTERY_POLL_MS = 1500;       // ms
 
   void begin();
+#ifdef ANTMAN_ES3C35P
+  // Queued by input/UI; the main loop sleeps with exclusive rendering ownership.
+  void requestScreenOff() { screenOffRequested = true; }
+  bool takeScreenOffRequest() {
+    const bool requested = screenOffRequested;
+    screenOffRequested = false;
+    return requested;
+  }
+  void lightSleep(HalGPIO& gpio) const;
+
+ private:
+  bool screenOffRequested = false;
+
+ public:
+#endif
 
   // Control CPU frequency for power saving
   void setPowerSaving(bool enabled);

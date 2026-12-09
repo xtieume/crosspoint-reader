@@ -1,4 +1,7 @@
 #include <Arduino.h>
+#ifdef ANTMAN_ES3C35P
+#include <nvs.h>
+#endif
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <Epub.h>
@@ -153,6 +156,7 @@ enum class BootResume : uint8_t {
 // startDeepSleep() does not return, so a set latch only ends at the wakeup reset.
 static bool deepSleepInProgress = false;
 static unsigned long lastInputTime = 0;
+static unsigned long lastActivityTime = 0;
 
 // Screens that block auto-sleep can hold one static image for as long as they
 // run. Once input stops, power the panel down as sleep does; the next paint wakes it.
@@ -578,6 +582,18 @@ static bool holdSleepWhileUsbPowered() {
 
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
+#ifdef ANTMAN_ES3C35P
+  // Retain the activity stack and framebuffer; the e-ink sleep path destroys both.
+  if (bleturner::beforeSleep(2000)) {
+    HalPowerManager::Lock powerLock;
+    RenderLock renderLock;
+    powerManager.lightSleep(gpio);
+  } else {
+    LOG_ERR("SLP", "Bluetooth did not stop; light sleep deferred");
+  }
+  lastInputTime = lastActivityTime = millis();
+  return;
+#endif
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 
@@ -639,7 +655,7 @@ void enterDeepSleep(bool fromTimeout = false) {
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
-#if !FREEINK_MCU_C3
+#if !FREEINK_MCU_C3 && !defined(ANTMAN_ES3C35P)
   // C3 resolves its controller in HalGPIO::begin() before SPI claims the
   // display pins. X4 Pro skips that C3-only path, so probe here before
   // display.begin() selects and initializes its panel driver.
@@ -710,6 +726,11 @@ void setup() {
   silentRebootPayload = 0;
 
   gpio.begin();
+#ifdef ANTMAN_ES3C35P
+  LOG_INF("MAIN", "Initializing ST77922 before storage and peripherals");
+  display.begin();
+  LOG_INF("MAIN", "ST77922 ready");
+#endif
   powerManager.begin();
 
   // Board TX-power ceiling. It can only be set once WiFi has started, so it is
@@ -795,6 +816,29 @@ void setup() {
   OPDS_STORE.loadFromFile();
   OPDS_TOKENS.loadFromFile();
   LCP_PASSPHRASES.loadFromFile();
+#ifdef ANTMAN_ES3C35P
+  /* Load saved Wi-Fi credentials and auto-import Mochi Pocket NVS Wi-Fi ("antman"/"cfg") if present */
+  WIFI_STORE.loadFromFile();
+  {
+    nvs_handle_t nh = 0;
+    if (nvs_open("antman", NVS_READONLY, &nh) == ESP_OK) {
+      uint8_t wire[168] = {0};
+      size_t len = sizeof(wire);
+      if (nvs_get_blob(nh, "cfg", wire, &len) == ESP_OK && len == sizeof(wire) && wire[0] == 'A' && wire[1] == 'M' &&
+          wire[2] == 'C' && wire[3] == 'F') {
+        char ssid[33] = {0}, pass[65] = {0};
+        memcpy(ssid, wire + 10, 32);
+        memcpy(pass, wire + 42, 64);
+        if (ssid[0] != '\0' && !WIFI_STORE.hasSavedCredential(ssid)) {
+          WIFI_STORE.addCredential(ssid, pass);
+          WIFI_STORE.setLastConnectedSsid(ssid);
+          LOG_INF("WIFI", "Imported Mochi NVS Wi-Fi credential: %s", ssid);
+        }
+      }
+      nvs_close(nh);
+    }
+  }
+#endif
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
   pluginevents::refreshSubscriptions();
@@ -1138,9 +1182,8 @@ void loop() {
   }
 
   // Check for any user activity (button press or release) or active background work
-  static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed;
+                         gpio.rawInputActive() || halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep()) {
@@ -1180,6 +1223,12 @@ void loop() {
     if (!mappedInputManager.powerSleepRequested()) return;
   }
 
+#ifdef ANTMAN_ES3C35P
+  if (powerManager.takeScreenOffRequest()) {
+    enterDeepSleep();
+    return;
+  }
+#endif
   if (loopStartTime < allowSleepAt && BoardConfig::isPaperMono()) {
     // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
     mappedInputManager.resetPowerButtonInput();

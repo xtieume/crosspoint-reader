@@ -10,6 +10,11 @@
 #include <cassert>
 
 #include "HalGPIO.h"
+#ifdef ANTMAN_ES3C35P
+#include <HalDisplay.h>
+#include <driver/gpio.h>
+#include <esp_wifi.h>
+#endif
 
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
 #include <HalFrontlight.h>
@@ -82,6 +87,10 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 }
 
 void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton) const {
+#ifdef ANTMAN_ES3C35P
+  lightSleep(gpio);
+  return;
+#endif
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
   // The frontlight driver and touch share I2C; turn the light off before touch
   // releases the bus. On Picco this also puts the TMA525C to sleep.
@@ -162,6 +171,58 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   // immediately wake the device again), then arms the wake source and sleeps.
   freeink::PowerManager::deepSleepUntilPowerButton();
 }
+
+#ifdef ANTMAN_ES3C35P
+void HalPowerManager::lightSleep(HalGPIO& gpio) const {
+  // WiFi must stop for manual light sleep; retain its mode/configuration for wake.
+  const bool wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
+  if (wifiOn) {
+    const esp_err_t err = esp_wifi_stop();
+    if (err != ESP_OK) {
+      LOG_ERR("SLP", "WiFi stop failed: %s", esp_err_to_name(err));
+      return;
+    }
+  }
+  display.screenOff();
+  // Require a stable release before arming active-low wake, including touch requests.
+  const auto waitForRelease = [] {
+    uint32_t releasedAt = millis();
+    bool released = false;
+    while (!released || millis() - releasedAt < 30) {
+      if (digitalRead(0) == LOW)
+        released = false;
+      else if (!released) {
+        released = true;
+        releasedAt = millis();
+      }
+      delay(5);
+    }
+  };
+  waitForRelease();
+  esp_err_t err = gpio_wakeup_enable(GPIO_NUM_0, GPIO_INTR_LOW_LEVEL);
+  if (err == ESP_OK) err = esp_sleep_enable_gpio_wakeup();
+  if (err == ESP_OK) {
+    LOG_INF("SLP", "Screen off; light sleep, BOOT to wake");
+    err = esp_light_sleep_start();
+  }
+  if (err != ESP_OK) LOG_ERR("SLP", "Light sleep failed: %s", esp_err_to_name(err));
+  const esp_err_t disableErr = gpio_wakeup_disable(GPIO_NUM_0);
+  if (disableErr != ESP_OK) LOG_ERR("SLP", "GPIO wake disable failed: %s", esp_err_to_name(disableErr));
+  const esp_err_t intrErr = gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_DISABLE);
+  if (intrErr != ESP_OK) LOG_ERR("SLP", "GPIO interrupt disable failed: %s", esp_err_to_name(intrErr));
+  const esp_err_t wakeErr = esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  if (wakeErr != ESP_OK) LOG_ERR("SLP", "Sleep wake disable failed: %s", esp_err_to_name(wakeErr));
+  // Consume the ENTIRE wake hold, even when it exceeds the Mochi threshold.
+  waitForRelease();
+  gpio.consumeWakeInput();
+  display.screenOn();
+  if (wifiOn) {
+    const esp_err_t startErr = esp_wifi_start();
+    if (startErr != ESP_OK) LOG_ERR("SLP", "WiFi resume failed: %s", esp_err_to_name(startErr));
+  }
+  LOG_INF("SLP", "Screen restored; wake press consumed");
+}
+#endif
 
 #if FREEINK_DEVICE_PICCO
 // ponytail: 30 s poll; the SGM41562 status is I2C-only, so USB unplug and

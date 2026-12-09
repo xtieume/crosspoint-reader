@@ -4,6 +4,11 @@
 #include <GfxRenderer.h>
 #include <HalFrontlight.h>
 #include <I18n.h>
+#ifdef ANTMAN_ES3C35P
+#include <HalDisplay.h>
+#include <HalPowerManager.h>
+extern "C" void antman_reboot_to_mochi(void);
+#endif
 
 #include "CrossPointSettings.h"
 #include "KOReaderCredentialStore.h"
@@ -65,6 +70,12 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
                                             const bool hasBookmarks, const bool hasClippings) {
   items.clear();
   items.reserve(MAX_MENU_ITEMS);
+#ifdef ANTMAN_ES3C35P
+  items.push_back({MenuAction::SLEEP, StrId::STR_SCREEN_OFF_BOOT});
+  items.push_back({MenuAction::MOCHI, StrId::STR_RETURN_MOCHI});
+  items.push_back({MenuAction::BRIGHTNESS_DOWN, StrId::STR_BRIGHTNESS_DOWN});
+  items.push_back({MenuAction::BRIGHTNESS_UP, StrId::STR_BRIGHTNESS_UP});
+#endif
   items.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
   if (hasFootnotes) {
     items.push_back({MenuAction::FOOTNOTES, StrId::STR_FOOTNOTES});
@@ -115,6 +126,27 @@ void EpubReaderMenuActivity::toggleBluetooth() {
   if (SETTINGS.ble.enabled) bleturner::requestConnect();
 }
 
+#ifdef ANTMAN_ES3C35P
+bool EpubReaderMenuActivity::handleDeviceAction(MenuAction action) {
+  switch (action) {
+    case MenuAction::SLEEP:
+      powerManager.requestScreenOff();
+      return true;
+    case MenuAction::MOCHI:
+      antman_reboot_to_mochi();
+      return true;
+    case MenuAction::BRIGHTNESS_DOWN:
+    case MenuAction::BRIGHTNESS_UP:
+      display.setBacklightBrightness(display.getBacklightBrightness() +
+                                     (action == MenuAction::BRIGHTNESS_UP ? 10 : -10));
+      display.saveBacklightBrightness();
+      return true;
+    default:
+      return false;  // Other actions belong to the reader/menu owners.
+  }
+}
+#endif
+
 void EpubReaderMenuActivity::closeCancelled() {
   ActivityResult result;
   result.isCancelled = true;
@@ -136,6 +168,12 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
   nav.selected = index;
 
   const auto selectedAction = menuItems[index].action;
+#ifdef ANTMAN_ES3C35P
+  if (handleDeviceAction(selectedAction)) {
+    requestUpdate();
+    return;
+  }
+#endif
   if (selectedAction == MenuAction::ROTATE_SCREEN) {
     optionPopup.show(StrId::STR_ORIENTATION, orientationLabels.data(), static_cast<int>(orientationLabels.size()),
                      pendingOrientation, [this](int idx) {
@@ -230,6 +268,12 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   // buildMenuRowItems()); only rows with live values need refreshing here.
   for (size_t i = 0; i < menuItems.size(); i++) {
     const auto action = menuItems[i].action;
+#ifdef ANTMAN_ES3C35P
+    if (action == MenuAction::BRIGHTNESS_DOWN || action == MenuAction::BRIGHTNESS_UP) {
+      snprintf(brightnessValue, sizeof(brightnessValue), "%u%%", display.getBacklightBrightness());
+      menuRowItems[i].value = brightnessValue;
+    }
+#endif
     if (action == MenuAction::ROTATE_SCREEN) {
       menuRowItems[i].value = I18N.get(orientationLabels[pendingOrientation]);
     } else if (action == MenuAction::AUTO_PAGE_TURN) {

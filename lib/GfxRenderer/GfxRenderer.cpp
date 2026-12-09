@@ -1141,14 +1141,31 @@ void GfxRenderer::fillRect(const int x, const int y, const int width, const int 
 
 // NOTE: Those are in critical path, and need to be templated to avoid runtime checks for every pixel.
 // Any branching must be done outside the loops to avoid performance degradation.
+#ifdef ANTMAN_ES3C35P
+extern "C" void antman_lcd_set_tint_pixel(int px, int py, bool on);
+extern "C" void antman_lcd_fill_tint_rect(int phyX0, int phyY0, int phyX1, int phyY1, bool on);
+#endif
+
 template <>
 void GfxRenderer::drawPixelDither<Color::LightGray>(const int x, const int y) const {
+#ifdef ANTMAN_ES3C35P
+  int px = 0, py = 0;
+  rotateCoordinates(orientation, x, y, &px, &py, panelWidth, panelHeight);
+  antman_lcd_set_tint_pixel(px, py, true);
+#else
   drawPixel(x, y, x % 2 == 0 && y % 2 == 0);
+#endif
 }
 
 template <>
 void GfxRenderer::drawPixelDither<Color::DarkGray>(const int x, const int y) const {
+#ifdef ANTMAN_ES3C35P
+  int px = 0, py = 0;
+  rotateCoordinates(orientation, x, y, &px, &py, panelWidth, panelHeight);
+  antman_lcd_set_tint_pixel(px, py, true);
+#else
   drawPixel(x, y, (x + y) % 2 == 0);  // TODO: maybe find a better pattern?
+#endif
 }
 
 void GfxRenderer::fillRectDither(const int x, const int y, const int width, const int height, Color color,
@@ -1230,6 +1247,11 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
   const int32_t panelStride = static_cast<int32_t>(panelWidthBytes);
 
   if constexpr (C == Color::Black || C == Color::White) {
+#ifdef ANTMAN_ES3C35P
+    if constexpr (C == Color::White) {
+      antman_lcd_fill_tint_rect(phyX0, phyY0, phyX1, phyY1, false);
+    }
+#endif
     // Solid fill. Framebuffer: 0 = black, 1 = white.
     const uint8_t fillByte = (C == Color::Black) ? 0x00u : 0xFFu;
     for (int py = phyY0; py <= phyY1; ++py) {
@@ -1258,6 +1280,11 @@ void GfxRenderer::fillRectImpl(const int x, const int y, const int width, const 
       }
     }
   } else {
+#ifdef ANTMAN_ES3C35P
+    /* Render LightGray/DarkGray selection pills as clean solid light-gray tint on ES3C35P IPS LCD (no caro dither) */
+    antman_lcd_fill_tint_rect(phyX0, phyY0, phyX1, phyY1, true);
+    return;
+#endif
     // Dither (LightGray / DarkGray). Both patterns have period 2 in logical
     // (x, y), so per physical row we precompute one byte that represents the
     // pattern across an 8-pixel stretch — every full byte in the row uses

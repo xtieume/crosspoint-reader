@@ -130,17 +130,27 @@ void BaseTheme::drawBatteryLeft(const GfxRenderer& renderer, Rect rect, const bo
   fillBatteryIcon(renderer, iconRect, percentage);
 }
 
-void BaseTheme::drawCoverPlaceholder(const GfxRenderer& renderer, Rect rect) {
+void BaseTheme::drawCoverPlaceholder(const GfxRenderer& renderer, Rect rect, const char* title) {
   if (rect.width <= 0 || rect.height <= 0) return;
-  const int topHeight = rect.height / 3;
   renderer.fillRect(rect.x, rect.y, rect.width, rect.height, false);
-  renderer.fillRect(rect.x, rect.y + topHeight, rect.width, rect.height - topHeight, true);
   renderer.drawRect(rect.x, rect.y, rect.width, rect.height, true);
   constexpr int ICON_SIZE = 32;
-  if (rect.width >= ICON_SIZE + 4 && topHeight >= ICON_SIZE + 4) {
-    const int insetX = std::min(24, (rect.width - ICON_SIZE) / 2);
-    const int insetY = std::min(24, (topHeight - ICON_SIZE) / 2);
-    renderer.drawIcon(CoverIcon, rect.x + insetX, rect.y + insetY, ICON_SIZE);
+  const bool hasTitle = title && title[0];
+  const int iconY = rect.y + (hasTitle ? 12 : (rect.height - ICON_SIZE) / 2);
+  if (rect.width >= ICON_SIZE + 4 && rect.height >= ICON_SIZE + 24) {
+    renderer.drawIcon(CoverIcon, rect.x + (rect.width - ICON_SIZE) / 2, iconY, ICON_SIZE);
+  }
+  const int textY = rect.y + ICON_SIZE + 24;
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  if (hasTitle && rect.width > 16 && lineHeight > 0 && textY + lineHeight <= rect.y + rect.height - 8) {
+    const int maxLines = std::min(3, (rect.y + rect.height - 8 - textY) / lineHeight);
+    const auto lines = renderer.wrappedText(UI_10_FONT_ID, title, rect.width - 16, maxLines);
+    int y = textY;
+    for (const auto& line : lines) {
+      const int x = rect.x + (rect.width - renderer.getTextWidth(UI_10_FONT_ID, line.c_str())) / 2;
+      renderer.drawText(UI_10_FONT_ID, x, y, line.c_str(), true);
+      y += lineHeight;
+    }
   }
 }
 

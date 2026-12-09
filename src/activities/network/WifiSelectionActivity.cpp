@@ -537,6 +537,11 @@ void WifiSelectionActivity::checkConnectionStatus() {
     // we use SPI for both
     {
       RenderLock lock(*this);
+#ifdef ANTMAN_ES3C35P
+      if (!enteredPassword.empty() || !WIFI_STORE.hasSavedCredential(selectedSSID)) {
+        WIFI_STORE.addCredential(selectedSSID, enteredPassword);
+      }
+#endif
       WIFI_STORE.setLastConnectedSsid(selectedSSID);
     }
 
